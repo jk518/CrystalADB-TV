@@ -1,0 +1,13 @@
+# Kadb / BouncyCastle / Okio / Conscrypt
+-keep class org.bouncycastle.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-keep class org.conscrypt.** { *; }
+-dontwarn com.flyfishxu.**
+-keep class com.flyfishxu.kadb.** { *; }
+-dontwarn okio.**
+-dontwarn org.spake2.**
+-keep class * extends org.spake2.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+-keep class com.google.zxing.** { *; }

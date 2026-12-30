@@ -1,0 +1,26 @@
+# Gradle / Android build outputs
+*.iml
+.gradle/
+.gradle-home*/
+.idea/
+.kotlin/
+build/
+**/build/
+local.properties
+
+# Signing secrets — NEVER commit private keys or keystore passwords
+*.jks
+*.keystore
+keystore.properties
+*.keystore.properties
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+
+# Local scratch / test outputs
+dist*/
+shots*/
+*.bak

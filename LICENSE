@@ -1,0 +1,37 @@
+MIT License (applies to original source code of CrystalADB-TV)
+
+Copyright (c) 2026 jk518 and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+第三方组件与数据声明（Third-Party Notices）
+--------------------------------------------------------------------------------
+1. 本许可证（MIT）仅适用于本项目的原创 Kotlin / Java / 构建脚本源代码。
+   如果你向 GitHub 提交构建产物 APK，其中包含的开源第三方库（例如 JetBrains
+   Kotlin、AndroidX / Jetpack Compose、KADB、Conscrypt、ZXing、ML Kit、scrcpy
+   预编译服务端等）适用各自原始许可证（主要为 Apache License 2.0）。
+2. 红外码库数据文件（app/src/main/assets/ir_profiles.json）聚合自多个公开或
+   公共领域来源，版权/权利归各原始数据提供方所有，不属于本项目 MIT 授权范围。
+   具体来源与许可见 app/src/main/assets/NOTICE-ir-codes.txt：
+   - Flipper-IRDB (Lucaslhm/Flipper-IRDB)：CC0 1.0 Universal（公共领域贡献）；
+   - T/CVIA 142-2024 团体标准中的事实性参数（38kHz NEC 帧与用户码）；
+   - 公开的红外兼容码库与厂商公开 PDF 码表整理：相关协议事实与数据权利归原权利人。
+3. 本项目未打包、也未分发小米万能遥控的安装包、图标、代码或商标素材；图标与
+   界面均为本项目原创或按本项目需求绘制。

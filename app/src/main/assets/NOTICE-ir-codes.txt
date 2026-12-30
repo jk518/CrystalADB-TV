@@ -1,0 +1,12 @@
+红外码库来源与许可说明 (IR Code Sources & Notices)
+
+1. 小米万能遥控公开兼容码数据 (Mi Remote public IR compatibility database)
+   - 用于补充电视品牌各型号按键的原始红外时序（微秒级脉冲数据）与按键布局功能参考。
+   - 本应用未打包小米万能遥控安装包、图标、代码或商标素材。
+2. Flipper-IRDB (Lucaslhm/Flipper-IRDB) — CC0 1.0 Universal (Public Domain Dedication)
+   - https://github.com/Lucaslhm/Flipper-IRDB
+   - 选取 TVs/ 目录下各品牌型号实测码，按官方 Flipper 协议编码离线还原并做解码往返校验。
+3. T/CVIA 142-2024《电视机通用遥控技术要求和测量方法》
+   - 中国电子视像行业协会团体标准（2025-06-11 实施），38kHz NEC 帧格式与表 B.2 红外键值（用户码 0x51 / 备用 0x53）。
+   - 国标通用码面向支持该标准的新款通用遥控电视，不代表覆盖所有历史私有协议。
+4. 免责声明：社区与公开码组按品牌和遥控协议家族整理，同一品牌不同代工厂、生产批次或蓝牙/红外双模遥控器的编码可能不同。请务必先用方向键、音量键等低风险按键试配，确认匹配后再使用电源键或自动开启步骤。
