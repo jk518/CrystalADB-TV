@@ -71,7 +71,7 @@ fun RemotePanel(
 
     fun press(key: String) {
         if (hapticOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        controller.sendSingle(scope, ir, profile, key, notify)
+        controller.sendSingle(scope, ir, profile, key, notify, logRepo = repo)
     }
 
     fun pressDigit(key: String) {
@@ -188,7 +188,10 @@ fun RemotePanel(
                         }
                         val cleanL = p.label.replace(Regex("（\\d+\\s*键.*）"), "").trim()
                         val shortL = if (cleanL.length > 15) cleanL.take(14) + "…" else cleanL
-                        GlassPill(if (p.id == profile?.id) "✓ $tag｜$shortL" else "$tag｜$shortL", selected = p.id == profile?.id, onClick = { onSelectProfile(p.id) })
+                        GlassPill(if (p.id == profile?.id) "✓ $tag｜$shortL" else "$tag｜$shortL", selected = p.id == profile?.id, onClick = {
+                            controller.cancelPendingSingles()
+                            onSelectProfile(p.id)
+                        })
                     }
                 }
             }

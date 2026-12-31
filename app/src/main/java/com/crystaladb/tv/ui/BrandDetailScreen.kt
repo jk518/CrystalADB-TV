@@ -19,6 +19,7 @@ import com.crystaladb.tv.data.*
 import com.crystaladb.tv.ir.IrTransmitter
 import com.crystaladb.tv.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -62,14 +63,22 @@ fun BrandDetailScreen(
     var showAutoFind by remember { mutableStateOf(false) }
     var autoFindRunning by remember { mutableStateOf(false) }
     var autoFindIdx by remember { mutableStateOf(0) }
-    var autoFindKey by remember { mutableStateOf("MENU") }
-    val autoFindCandidates = remember(profiles, autoFindKey) { profiles.filter { it.has(autoFindKey) } }
-    LaunchedEffect(autoFindRunning, autoFindIdx, autoFindKey, autoFindCandidates.size) {
-        if (autoFindRunning && autoFindCandidates.isNotEmpty()) {
-            val target = autoFindCandidates[autoFindIdx % autoFindCandidates.size]
-            controller.sendSingle(scope, ir, target, autoFindKey, notify)
-            delay(1500L)
-            autoFindIdx = (autoFindIdx + 1) % autoFindCandidates.size
+    var autoFindKey by remember { mutableStateOf("VOL_UP") }
+    val autoFindCandidates = remember(profiles, autoFindKey) { profiles.filter { it.has(autoFindKey) }.ifEmpty { profiles } }
+    val latestAutoFindCandidates by rememberUpdatedState(autoFindCandidates)
+    LaunchedEffect(autoFindRunning, autoFindKey) {
+        // Single persistent loop: never restarts LaunchedEffect from inside itself, and cancels previous burst before next group.
+        if (autoFindRunning) {
+            while (isActive) {
+                val list = latestAutoFindCandidates
+                if (list.isEmpty()) { autoFindRunning = false; break }
+                val cur = ((autoFindIdx % list.size) + list.size) % list.size
+                val target = list[cur]
+                controller.cancelPendingSingles()
+                controller.sendSingle(scope, ir, target, autoFindKey, { m -> notify("第 ${cur + 1}/${list.size} 组：$m") }, logRepo = repo)
+                delay(2000L)
+                if (autoFindRunning) autoFindIdx = (cur + 1) % list.size
+            }
         }
     }
 
@@ -123,7 +132,7 @@ fun BrandDetailScreen(
                         Column(Modifier.padding(18.dp)) {
                             Text("先把手机变成电视的遥控器", color = g.ink, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text("1. 手机顶部红外发射口对准电视（距离 1~2 米内）\n2. 点下面的按钮发一次红外信号\n3. 只要电视弹出菜单或音量变了，就是匹配成功！", color = g.ink, fontSize = 14.sp, lineHeight = 24.sp)
+                            Text("1. 手机顶部红外发射口对准电视（距离 1~2 米内）\n2. 点下面的按钮发一次红外信号（默认推荐「音量+」，弹出音量条最直观）\n3. 只要电视弹出菜单或音量条，就是匹配成功！${if (brand.id == "haier") "海尔本机实测首选第 1 组（地址0x18）。" else ""}", color = g.ink, fontSize = 14.sp, lineHeight = 24.sp)
                             Spacer(Modifier.height(14.dp))
 
                             if (!ir.hasEmitter) {
@@ -139,7 +148,13 @@ fun BrandDetailScreen(
                                 }, modifier = Modifier.fillMaxWidth())
 
                                 Spacer(Modifier.height(14.dp))
-                                Text("或手动快速试一组：", color = g.secondary, fontSize = 13.sp)
+                                Text("或手动快速试一组（测试键：${IrKeys.label(autoFindKey)}）：", color = g.secondary, fontSize = 13.sp)
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("VOL_UP" to "音量+", "MENU" to "菜单", "UP" to "方向↑", "OK" to "OK键").forEach { (k, lbl) ->
+                                        FilterChip(selected = autoFindKey == k, onClick = { controller.cancelPendingSingles(); autoFindKey = k }, label = { Text(lbl, fontSize = 11.sp) })
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 if (selectedProfile == null) {
                                     Text("本品牌暂无内置码组，请导入红外码或用实体遥控器操作。", color = g.warning, fontSize = 13.sp)
@@ -148,28 +163,28 @@ fun BrandDetailScreen(
                                     Text(selectedProfile.source, color = g.secondary, fontSize = 11.sp)
                                     Spacer(Modifier.height(10.dp))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        GradientButton("📱 试发「菜单」", onClick = {
-                                            controller.sendSingle(scope, ir, selectedProfile, "MENU", notify)
+                                        GradientButton("📱 试发「${IrKeys.label(autoFindKey)}」", onClick = {
+                                            controller.cancelPendingSingles()
+                                            controller.sendSingle(scope, ir, selectedProfile, autoFindKey, { m -> notify("$m（看电视屏幕是否有响应）") }, logRepo = repo)
                                         }, modifier = Modifier.weight(1f), enabled = !seq.running)
-                                        GradientButton("📱 试发「音量+」", onClick = {
-                                            controller.sendSingle(scope, ir, selectedProfile, "VOL_UP", notify)
-                                        }, modifier = Modifier.weight(1f), enabled = !seq.running)
+                                        GradientButton("手动选码组（${profiles.size}）", onClick = { controller.cancelPendingSingles(); showProfilesDialog = true }, modifier = Modifier.weight(1f))
                                     }
                                     Spacer(Modifier.height(12.dp))
-                                    Text("电视刚才有没有弹出菜单或音量变化？", color = g.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text("电视刚才有没有音量条/菜单/光标反应？", color = g.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Spacer(Modifier.height(8.dp))
-                                    GradientButton("✅ 有反应！进入下一步开 ADB →", onClick = { stage = 1 }, modifier = Modifier.fillMaxWidth())
+                                    GradientButton("✅ 有反应！进入下一步开 ADB →", onClick = { controller.cancelPendingSingles(); stage = 1 }, modifier = Modifier.fillMaxWidth())
                                     Spacer(Modifier.height(8.dp))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         GlassPill("❌ 没反应，换下一组", modifier = Modifier.weight(1f), onClick = {
                                             if (profiles.isNotEmpty()) {
+                                                controller.cancelPendingSingles()
                                                 val curIdx = profiles.indexOfFirst { it.id == selectedProfile.id }.coerceAtLeast(0)
                                                 val next = profiles[(curIdx + 1) % profiles.size]
                                                 repo.selectProfile(brand.id, next.id)
-                                                notify("已换到下一组：${next.label}，正在发测试键…")
-                                                controller.sendSingle(scope, ir, next, "MENU") { m ->
+                                                notify("已换到下一组：${next.label}，正在发「${IrKeys.label(autoFindKey)}」…")
+                                                controller.sendSingle(scope, ir, next, autoFindKey, { m ->
                                                     notify("$m（若电视仍无反应可再点换下一组）")
-                                                }
+                                                }, logRepo = repo)
                                             } else notify("没有其他码组可换，请导入红外码")
                                         })
                                     }
@@ -462,30 +477,54 @@ fun BrandDetailScreen(
     }
 
     if (showProfilesDialog) {
+        var profileQuery by remember { mutableStateOf("") }
+        val filteredProfiles = remember(profiles, profileQuery) {
+            val q = profileQuery.trim()
+            if (q.isEmpty()) profiles else profiles.filter {
+                it.label.contains(q, true) || it.id.contains(q, true) || it.source.contains(q, true)
+            }
+        }
         AlertDialog(
             onDismissRequest = { showProfilesDialog = false },
             title = { Text("手动选择红外码组") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("提示：点右侧「试↑」只发一次方向键测试，不会乱改电视设置。", color = g.secondary, fontSize = 12.sp)
-                    Spacer(Modifier.height(8.dp))
-                    profiles.forEach { p ->
-                        val isSel = p.id == selectedProfile?.id
-                        Surface(
-                            shape = RoundedCornerShape(16.dp), color = if (isSel) g.accent.copy(alpha = 0.13f) else g.cardStrong,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { repo.selectProfile(brand.id, p.id); showProfilesDialog = false }
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text((if (isSel) "✓ " else "") + p.label, color = g.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text("${p.buttons.size} 键 · ${p.protocols.joinToString("/")} · ${p.source}", color = g.secondary, fontSize = 11.sp)
-                                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    TextButton(onClick = { controller.sendSingle(scope, ir, p, "UP", notify) }) { Text("试 ↑", fontSize = 12.sp) }
-                                    TextButton(onClick = { controller.sendSingle(scope, ir, p, "OK", notify) }) { Text("试 OK", fontSize = 12.sp) }
+                Column(Modifier.fillMaxWidth()) {
+                    if (profiles.size > 12) {
+                        OutlinedTextField(
+                            value = profileQuery, onValueChange = { profileQuery = it },
+                            placeholder = { Text("搜索码组（如 2057 / 1987 / 地址），共 ${profiles.size} 组", fontSize = 12.sp) },
+                            singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = g.accent, unfocusedBorderColor = g.accent.copy(alpha = 0.32f))
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item(key = "dialog_tip") {
+                            Text("提示：点「试↑」只发一次方向键测试，不乱改电视设置。当前显示 ${filteredProfiles.size} / ${profiles.size} 组。", color = g.secondary, fontSize = 11.sp)
+                        }
+                        items(filteredProfiles, key = { it.id }) { p ->
+                            val isSel = p.id == selectedProfile?.id
+                            Surface(
+                                shape = RoundedCornerShape(16.dp), color = if (isSel) g.accent.copy(alpha = 0.13f) else g.cardStrong,
+                                modifier = Modifier.fillMaxWidth().clickable { controller.cancelPendingSingles(); repo.selectProfile(brand.id, p.id); showProfilesDialog = false }
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text((if (isSel) "✓ " else "") + p.label, color = g.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("${p.buttons.size} 键 · ${p.protocols.joinToString("/")} · ${p.source}", color = g.secondary, fontSize = 11.sp)
+                                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { controller.cancelPendingSingles(); controller.sendSingle(scope, ir, p, "UP", notify, logRepo = repo) }) { Text("试 ↑", fontSize = 12.sp) }
+                                        TextButton(onClick = { controller.cancelPendingSingles(); controller.sendSingle(scope, ir, p, "OK", notify, logRepo = repo) }) { Text("试 OK", fontSize = 12.sp) }
+                                    }
                                 }
                             }
                         }
+                        if (filteredProfiles.isEmpty()) {
+                            item(key = "empty_tip") { Text("没有匹配「$profileQuery」的码组，换个关键词试试。", color = g.secondary, fontSize = 12.sp) }
+                        }
                     }
-                    if (profiles.isEmpty()) Text("暂无码组，请点「导入 / 手造红外码」。", color = g.secondary)
                 }
             },
             confirmButton = { TextButton(onClick = { showProfilesDialog = false }) { Text("完成") } }
@@ -495,14 +534,14 @@ fun BrandDetailScreen(
     if (showAutoFind && profiles.isNotEmpty()) {
         val cur = autoFindCandidates.getOrNull(if (autoFindCandidates.isEmpty()) 0 else autoFindIdx % autoFindCandidates.size)
         AlertDialog(
-            onDismissRequest = { autoFindRunning = false; showAutoFind = false },
+            onDismissRequest = { autoFindRunning = false; controller.cancelPendingSingles(); showAutoFind = false },
             title = { Text("自动帮你试遥控器（安全，不试电源键）") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("手机对准电视。开启「自动逐组试」后，每 1.5 秒换一套码组发一次测试键。一旦电视弹出菜单或音量变化，立刻点「电视有反应！」锁定。", fontSize = 13.sp, lineHeight = 20.sp)
+                    Text("手机对准电视。开启「自动逐组试」后，每 2 秒换一套码组发一次测试键（已默认「音量+」，看音量条即可）。一旦电视有反应，立刻点「暂停自动轮试」再按「电视有反应！」锁定。", fontSize = 13.sp, lineHeight = 20.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("MENU" to "菜单键", "UP" to "方向↑", "VOL_UP" to "音量+", "OK" to "OK键").forEach { (k, lbl) ->
-                            FilterChip(selected = autoFindKey == k, onClick = { autoFindKey = k; autoFindIdx = 0 }, label = { Text(lbl, fontSize = 11.sp) })
+                        listOf("VOL_UP" to "音量+", "UP" to "方向↑", "OK" to "OK键", "MENU" to "菜单键").forEach { (k, lbl) ->
+                            FilterChip(selected = autoFindKey == k, onClick = { controller.cancelPendingSingles(); autoFindKey = k; autoFindIdx = 0 }, label = { Text(lbl, fontSize = 11.sp) })
                         }
                     }
                     if (cur == null) {
@@ -511,9 +550,14 @@ fun BrandDetailScreen(
                         Text("正在试第 ${(autoFindIdx % autoFindCandidates.size) + 1} 组 / 共 ${autoFindCandidates.size} 组", color = g.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(cur.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { autoFindRunning = false; autoFindIdx = (autoFindIdx + 1) % autoFindCandidates.size }, modifier = Modifier.weight(1f)) { Text("手动下一组") }
-                            GradientButton(if (autoFindRunning) "暂停自动轮试" else "▶ 开始自动逐组试", onClick = { autoFindRunning = !autoFindRunning }, modifier = Modifier.weight(1.3f))
+                            OutlinedButton(onClick = { autoFindRunning = false; controller.cancelPendingSingles(); autoFindIdx = (autoFindIdx - 1 + autoFindCandidates.size) % autoFindCandidates.size }, modifier = Modifier.weight(1f)) { Text("上一组") }
+                            OutlinedButton(onClick = { controller.cancelPendingSingles(); autoFindIdx = (autoFindIdx + 1) % autoFindCandidates.size }, modifier = Modifier.weight(1f)) { Text("手动下一组") }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        GradientButton(if (autoFindRunning) "⏸ 暂停自动轮试（看完这组效果）" else "▶ 开始自动逐组试", onClick = {
+                            if (!autoFindRunning) controller.cancelPendingSingles()
+                            autoFindRunning = !autoFindRunning
+                        }, modifier = Modifier.fillMaxWidth())
                     }
                 }
             },
@@ -521,6 +565,7 @@ fun BrandDetailScreen(
                 if (cur != null) {
                     TextButton(onClick = {
                         autoFindRunning = false
+                        controller.cancelPendingSingles()
                         repo.selectProfile(brand.id, cur.id)
                         showAutoFind = false
                         stage = 1
@@ -528,7 +573,7 @@ fun BrandDetailScreen(
                     }) { Text("✅ 电视有反应！锁定并进入开 ADB", fontWeight = FontWeight.Bold) }
                 }
             },
-            dismissButton = { TextButton(onClick = { autoFindRunning = false; showAutoFind = false }) { Text("关闭") } }
+            dismissButton = { TextButton(onClick = { autoFindRunning = false; controller.cancelPendingSingles(); showAutoFind = false }) { Text("关闭") } }
         )
     }
 

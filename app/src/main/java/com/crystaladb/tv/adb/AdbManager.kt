@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.crystaladb.tv.data.CommandLog
+import com.crystaladb.tv.data.LocalNetworkUtils
 import com.crystaladb.tv.data.Repository
 import com.crystaladb.tv.data.SavedDevice
 import com.flyfishxu.kadb.Kadb
@@ -96,6 +97,12 @@ class AdbManager(private val context: Context, private val repo: Repository) {
         val host = normalizeHost(hostInput)
         val port = if (portInput !in 1..65535) 5555 else portInput
         if (host.isBlank()) return@withContext Result.failure(IllegalArgumentException("请输入电视 IP 地址"))
+        if (LocalNetworkUtils.isSelfIp(context, host)) {
+            val msg = "$host 是本手机自身的 IP 地址（手机开启无线调试后自己也在监听 ADB 端口），不是电视。已阻止误连本机，请扫描或填写电视在局域网的真实 IP。"
+            repo.logActivity("已拦截连接本机 IP：$host:$port")
+            if (!silent) banner(msg, true)
+            return@withContext Result.failure(IllegalArgumentException(msg))
+        }
         if (!silent) setBusy(true, "正在连接 $host:$port …")
         mutex.withLock {
             runCatching {
@@ -114,6 +121,9 @@ class AdbManager(private val context: Context, private val repo: Repository) {
                 val release = info.getOrNull(2)?.trim().orEmpty()
                 val sdk = info.getOrNull(3)?.trim().orEmpty()
                 val abi = info.getOrNull(4)?.trim().orEmpty()
+                if (model.isNotBlank() && model == android.os.Build.MODEL) {
+                    throw IllegalStateException("对方返回的型号为 $brand $model，与本手机完全相同（连到手机自身或其他同款手机），不是电视。已自动断开，避免误写入保活与安装操作。")
+                }
                 _state.value = AdbState(true, host, port, brand, model, release, sdk, abi)
                 repo.saveDevice(SavedDevice(host, port, model))
                 repo.logActivity("ADB 已连接 $model ($host:$port)")

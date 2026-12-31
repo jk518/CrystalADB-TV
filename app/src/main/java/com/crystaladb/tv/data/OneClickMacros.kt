@@ -30,6 +30,13 @@ object OneClickMacros {
      * deterministic segments (7x OK build number, TCL UP-DOWN-LEFT-RIGHT) run automatically with real IR pulses.
      */
     fun segmentsFor(brandId: String, route: RecipeRoute? = null): List<MacroSegment> {
+        // For Haier and user-defined routes, derive macro segments directly from the selected route's steps
+        // so manual steps (e.g. press physical signal key on TV body) and exact key sequences (左左上右 @550ms)
+        // are honoured instead of sending an irrelevant generic HOME+SETTINGS template.
+        if (route != null && (brandId == "haier" || route.isCustom)) {
+            val fromSteps = segmentsFromRouteSteps(route)
+            if (fromSteps.isNotEmpty()) return fromSteps
+        }
         val cleanRouteTitle = route?.title?.take(20) ?: ""
         return when (brandId) {
             "xiaomi" -> listOf(
@@ -121,6 +128,46 @@ object OneClickMacros {
 
             else -> genericSegments(cleanRouteTitle)
         }
+    }
+
+    private fun segmentsFromRouteSteps(route: RecipeRoute): List<MacroSegment> {
+        val out = mutableListOf<MacroSegment>()
+        route.steps.forEach { step ->
+            val safeKeys = step.keys.filter { isKeyAllowed(it) }
+            when {
+                step.mode == "AUTO_KEYS" && safeKeys.isNotEmpty() -> {
+                    out.add(
+                        MacroSegment(
+                            label = step.title,
+                            keys = safeKeys,
+                            keyDelayMs = step.delayMs.coerceIn(150L, 3_000L),
+                            afterDelayMs = 2_200L,
+                            checkpointPrompt = buildString {
+                                append(step.detail)
+                                if (step.expected.isNotBlank()) append("\n完成后请核对：${step.expected}")
+                                append("\n\n若电视无反应：点「⏹ 停止」，先换码组（海尔优先第 1 组地址 0x18），再点「↻ 重发上一段」。")
+                            }
+                        )
+                    )
+                }
+                step.mode == "MANUAL" || step.keys.isEmpty() -> {
+                    out.add(
+                        MacroSegment(
+                            label = step.title,
+                            keys = emptyList(),
+                            keyDelayMs = 500L,
+                            afterDelayMs = 1_200L,
+                            checkpointPrompt = buildString {
+                                append(step.detail)
+                                if (step.expected.isNotBlank()) append("\n完成后核对：${step.expected}")
+                                append("\n\n完成本步并核对电视屏幕后，点下方「继续」执行下一段；如需手动调整光标可用内嵌遥控。")
+                            }
+                        )
+                    )
+                }
+            }
+        }
+        return out
     }
 
     private fun genericSegments(routeTitle: String): List<MacroSegment> = listOf(

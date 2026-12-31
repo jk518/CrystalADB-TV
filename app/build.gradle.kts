@@ -20,8 +20,8 @@ android {
         applicationId = "com.crystaladb.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.6.2"
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

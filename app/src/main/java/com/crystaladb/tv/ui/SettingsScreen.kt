@@ -131,7 +131,45 @@ fun SettingsScreen(
                 }
                 if (showLogs) {
                     Spacer(Modifier.height(8.dp))
-                    logs.take(40).forEach { Text(it, color = g.secondary, fontSize = 11.sp, modifier = Modifier.padding(vertical = 3.dp)) }
+                    Text("已持久化保存最近 ${logs.size} 条（关掉后台也不会丢）：包含红外按键/码组、ADB 连接与拦截记录。", color = g.secondary, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassPill("📋 复制全部日志", onClick = {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            val text = logs.joinToString("\n").ifBlank { "暂无运行日志" }
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("CrystalADB运行日志", text))
+                            notify("已复制全部 ${logs.size} 条运行日志，可直接粘贴发送")
+                        })
+                        GlassPill("📤 导出 .txt 文件", onClick = {
+                            scope.launch {
+                                runCatching {
+                                    val f = withContext(Dispatchers.IO) {
+                                        val dir = java.io.File(ctx.cacheDir, "logs").apply { mkdirs() }
+                                        val file = java.io.File(dir, "crystaladb_activity_${System.currentTimeMillis()}.txt")
+                                        file.writeText("电视ADB开启助手 运行日志导出（版本 v${com.crystaladb.tv.BuildConfig.VERSION_NAME}）\n\n" + logs.joinToString("\n"))
+                                        file
+                                    }
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "电视ADB开启助手运行日志")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, logs.take(30).joinToString("\n"))
+                                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    ctx.startActivity(android.content.Intent.createChooser(send, "发送运行日志").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.fold(onSuccess = { }, onFailure = { notify("导出失败：${it.message}") })
+                            }
+                        })
+                        GlassPill("清空日志", onClick = { repo.clearActivityLogs(); notify("运行日志已清空") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                            logs.forEach { Text(it, color = g.secondary, fontSize = 11.sp, modifier = Modifier.padding(vertical = 3.dp)) }
+                            if (logs.isEmpty()) Text("暂无运行日志。使用试码、遥控器或 ADB 连接后会自动记录在这里。", color = g.secondary, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
         }

@@ -60,6 +60,39 @@ class OneClickLogicTest {
     }
 
     @Test
+    fun haierYunOsFactoryRouteBuildsSegmentsFromStepsAndIsSelectableInOneClick() {
+        val steps = listOf(
+            com.crystaladb.tv.data.RecipeStep("机身信号源", "请按电视机身实体信号源键呼出信号源菜单", "出现信号源列表", "MANUAL", emptyList(), 0L),
+            com.crystaladb.tv.data.RecipeStep("左左上右", "发送左左上右", "进入工厂菜单", "AUTO_KEYS", listOf("LEFT", "LEFT", "UP", "RIGHT"), 550L),
+            com.crystaladb.tv.data.RecipeStep("开ADB开关", "找到ADB调试开关并设为开", "ADB开关为开", "MANUAL", emptyList(), 0L)
+        )
+        val route = com.crystaladb.tv.data.RecipeRoute("haier_factory", "海尔阿里 YunOS / 962 机芯路线（左左上右）", "阿里系统", "CAUTION", "勿点工厂复位", true, steps, false)
+        assertTrue("haier_factory CAUTION must be included in OneClickScreen route filter", route.riskLevel != "FACTORY")
+        val segs = OneClickMacros.segmentsFor("haier", route)
+        assertEquals(3, segs.size)
+        assertTrue(segs[0].keys.isEmpty()) // manual physical button step
+        assertEquals(listOf("LEFT", "LEFT", "UP", "RIGHT"), segs[1].keys)
+        assertEquals(550L, segs[1].keyDelayMs)
+        assertTrue(segs[2].keys.isEmpty())
+        assertTrue(OneClickMacros.validateSegments(segs).isEmpty())
+        assertFalse(segs.flatMap { it.keys }.contains("POWER"))
+    }
+
+    @Test
+    fun localNetworkSubnetAndIpv4Guards() {
+        assertEquals("192.168.0", com.crystaladb.tv.data.LocalNetworkUtils.prefix24OfIpv4("192.168.0.106"))
+        assertEquals("10.103.84", com.crystaladb.tv.data.LocalNetworkUtils.prefix24OfIpv4("10.103.84.53"))
+        assertEquals(null, com.crystaladb.tv.data.LocalNetworkUtils.prefix24OfIpv4("169.254.1.5"))
+        assertEquals(null, com.crystaladb.tv.data.LocalNetworkUtils.prefix24OfIpv4("999.1.1.1"))
+        assertTrue(com.crystaladb.tv.data.LocalNetworkUtils.isSiteLocalIpv4("192.168.0.55"))
+        assertTrue(com.crystaladb.tv.data.LocalNetworkUtils.isSiteLocalIpv4("172.20.1.5"))
+        assertFalse("emulator loopback 10.0.2.x must not be scanned as TV subnet", com.crystaladb.tv.data.LocalNetworkUtils.isSiteLocalIpv4("10.0.2.15"))
+        assertFalse("public/cellular CGNAT not classified site-local here", com.crystaladb.tv.data.LocalNetworkUtils.isSiteLocalIpv4("8.8.8.8"))
+        assertTrue(com.crystaladb.tv.data.IrKeys.normalize("homepage") == "HOME")
+        assertTrue(com.crystaladb.tv.data.IrKeys.normalize("input") == "SOURCE")
+    }
+
+    @Test
     fun privateLanHostValidation() {
         assertTrue(OneClickMacros.isPrivateLanHost("192.168.1.20"))
         assertTrue(OneClickMacros.isPrivateLanHost("10.0.0.15"))

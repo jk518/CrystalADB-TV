@@ -13,6 +13,8 @@ class Repository(private val context: Context) {
     private val _builtInProfiles = MutableStateFlow<List<IrProfile>>(emptyList())
     val builtInProfiles: StateFlow<List<IrProfile>> = _builtInProfiles
 
+    private var kkLib: KkTvLibrary? = null
+
     private val _brands = MutableStateFlow<List<BrandInfo>>(emptyList())
     val brands: StateFlow<List<BrandInfo>> = _brands
 
@@ -53,13 +55,13 @@ class Repository(private val context: Context) {
                     val o = arr.getJSONObject(i)
                     val h = o.optString("host", "")
                     val p = o.optInt("port", 5555)
-                    if (h.isNotBlank() && p in 1..65535) list.add(h to p)
+                    if (h.isNotBlank() && p in 1..65535 && !LocalNetworkUtils.isSelfIp(context, h)) list.add(h to p)
                 }
             }
         }
         if (list.isEmpty()) {
             val h = prefs.getString("keep_host", "").orEmpty()
-            if (h.isNotBlank()) list.add(h to prefs.getInt("keep_port", 5555))
+            if (h.isNotBlank() && !LocalNetworkUtils.isSelfIp(context, h)) list.add(h to prefs.getInt("keep_port", 5555))
         }
         return list.distinctBy { it.first to it.second }
     }
@@ -72,9 +74,10 @@ class Repository(private val context: Context) {
     }
 
     fun setKeepServiceEnabled(enabled: Boolean, host: String = "", port: Int = 5555) {
+        val validHost = host.isBlank() || !LocalNetworkUtils.isSelfIp(context, host)
         _keepServiceEnabled.value = enabled
         prefs.edit().putBoolean("keep_service_enabled", enabled).apply()
-        if (host.isNotBlank()) {
+        if (host.isNotBlank() && validHost) {
             val cur = getKeepTargets().toMutableList()
             if (cur.none { it.first == host && it.second == port }) {
                 cur.add(host to port)
@@ -134,11 +137,59 @@ class Repository(private val context: Context) {
     private val _commandHistory = MutableStateFlow<List<CommandLog>>(emptyList())
     val commandHistory: StateFlow<List<CommandLog>> = _commandHistory
 
-    private val _activityLogs = MutableStateFlow<List<String>>(emptyList())
+    private val _activityLogs = MutableStateFlow<List<String>>(loadActivityLogs())
     val activityLogs: StateFlow<List<String>> = _activityLogs
 
     init {
         loadBundledAssets()
+        migrateAndSanitizeSelfEntries()
+    }
+
+    private fun migrateAndSanitizeSelfEntries() {
+        if (prefs.getInt("sanitize_version", 0) >= 2) return
+        // 1) Parse RAW persisted saved_devices to also catch stale cellular self IPs (e.g. 10.103.x.x after mobile data drops)
+        //    and entries saved with this phone's own Build.MODEL as alias (e.g. alias="PJF110" from v1.6.0 self-connect).
+        val selfHosts = mutableSetOf<String>()
+        val rawSavedArr = runCatching { JSONArray(prefs.getString("saved_devices", "[]") ?: "[]") }.getOrNull()
+        if (rawSavedArr != null) {
+            for (i in 0 until rawSavedArr.length()) {
+                val o = rawSavedArr.optJSONObject(i) ?: continue
+                val h = o.optString("host", "").trim()
+                val a = o.optString("alias", "").trim()
+                if (h.isBlank()) continue
+                val isSelfModel = a.isNotBlank() && a == android.os.Build.MODEL.trim() && a.lowercase() !in setOf("tv", "androidtv", "android tv")
+                if (LocalNetworkUtils.isSelfIp(context, h) || isSelfModel) selfHosts.add(h)
+            }
+        }
+        val cleanDevices = _savedDevices.value.filterNot { it.host in selfHosts || LocalNetworkUtils.isSelfIp(context, it.host) }
+        _savedDevices.value = cleanDevices
+        val arr = JSONArray()
+        cleanDevices.forEach { arr.put(JSONObject().put("host", it.host).put("port", it.port).put("alias", it.alias).put("last", it.lastConnected)) }
+        prefs.edit().putString("saved_devices", arr.toString()).apply()
+        // 2) Purge self-IPs and selfHosts from keep-alive targets; disable keep daemon if nothing real remains
+        val rawTargets = getKeepTargets()
+        val cleanTargets = rawTargets.filterNot { it.first in selfHosts || LocalNetworkUtils.isSelfIp(context, it.first) }
+        persistKeepTargets(cleanTargets)
+        val cleanFirst = cleanTargets.firstOrNull()
+        if (cleanFirst != null) {
+            prefs.edit().putString("keep_host", cleanFirst.first).putInt("keep_port", cleanFirst.second).apply()
+        } else {
+            prefs.edit().remove("keep_host").apply()
+            if (prefs.getBoolean("keep_service_enabled", false)) {
+                prefs.edit().putBoolean("keep_service_enabled", false).apply()
+                _keepServiceEnabled.value = false
+            }
+        }
+        // 3) Migrate stale Haier selection (especially 2025 CVIA national codes picked while cycling) to verified group #1
+        val haierList = allProfilesFor("haier")
+        val curHaierSel = _selectedProfileIds.value["haier"].orEmpty()
+        if (curHaierSel.startsWith("cvia_") || haierList.none { it.id == curHaierSel }) {
+            val nextSel = _selectedProfileIds.value.toMutableMap().apply { put("haier", "p_mi_haier_1") }
+            _selectedProfileIds.value = nextSel
+            prefs.edit().putString("selected_profiles", JSONObject(nextSel as Map<*, *>).toString()).apply()
+            logActivity("升级自动修正：海尔码组已由国标兜底码切换为实测首选「${haierList.firstOrNull()?.label ?: "第1组"}」")
+        }
+        prefs.edit().putBoolean("v161_sanitize_done", true).putInt("sanitize_version", 2).apply()
     }
 
     private fun loadBundledAssets() {
@@ -152,15 +203,30 @@ class Repository(private val context: Context) {
         val bArr = root.getJSONArray("brands")
         _brands.value = (0 until bArr.length()).map { brandFromJson(bArr.getJSONObject(it)) }
         _genericBrand.value = brandFromJson(root.getJSONObject("genericBrand"))
+
+        // 并入扩充全品牌离线码库（原生字节索引 + 按品牌惰性物化，避免低配机启动装箱大数组 OOM）
+        runCatching {
+            val lib = context.assets.open(KkTvLibraryAssetName).use { KkTvLibrary.openFromGzipStream(it) }
+            kkLib = lib
+            _brands.value = lib.mergeBrands(_brands.value, _genericBrand.value)
+        }.onFailure {
+            android.util.Log.e("Repository", "扩充码库 ir_kk_tv.bin 加载失败，保留原基础码库", it)
+        }
+    }
+
+    companion object {
+        private const val KkTvLibraryAssetName = "ir_kk_tv.bin"
     }
 
     fun allProfilesFor(brandId: String): List<IrProfile> {
         val brand = findBrand(brandId)
         val ids = brand?.profiles.orEmpty().toSet()
         val built = _builtInProfiles.value.filter { it.brandId == brandId && (ids.isEmpty() || it.id in ids) }
+        val kk = kkLib?.profilesForBrand(brandId).orEmpty().filter { ids.isEmpty() || it.id in ids }
+        val base = if (kk.isEmpty()) built else built + kk
         val custom = _customProfiles.value.filter { it.brandId == brandId }
-        val merged = built.map { b -> custom.firstOrNull { it.id == b.id } ?: b }.toMutableList()
-        custom.filter { c -> built.none { it.id == c.id } }.forEach { merged.add(it) }
+        val merged = base.map { b -> custom.firstOrNull { it.id == b.id } ?: b }.toMutableList()
+        custom.filter { c -> base.none { it.id == c.id } }.forEach { merged.add(it) }
         return merged
     }
 
@@ -278,6 +344,8 @@ class Repository(private val context: Context) {
     }
 
     fun saveDevice(device: SavedDevice) {
+        if (LocalNetworkUtils.isSelfIp(context, device.host)) return
+        if (device.alias.isNotBlank() && device.alias.trim() == android.os.Build.MODEL.trim() && device.alias.trim().lowercase() !in setOf("tv", "androidtv")) return
         val existing = _savedDevices.value.firstOrNull { it.host == device.host && it.port == device.port }
         val aliasToSave = device.alias.ifBlank { existing?.alias.orEmpty() }
         val next = (listOf(device.copy(alias = aliasToSave)) + _savedDevices.value.filterNot { it.host == device.host && it.port == device.port }).take(20)
@@ -307,9 +375,24 @@ class Repository(private val context: Context) {
     fun clearCommandHistory() { _commandHistory.value = emptyList() }
 
     fun logActivity(text: String) {
-        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
-        _activityLogs.value = (listOf("$time  $text") + _activityLogs.value).take(120)
+        val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        val next = (listOf("$time  $text") + _activityLogs.value).take(200)
+        _activityLogs.value = next
+        runCatching {
+            prefs.edit().putString("activity_logs_json", JSONArray(next).toString()).apply()
+        }
     }
+
+    fun clearActivityLogs() {
+        _activityLogs.value = emptyList()
+        prefs.edit().remove("activity_logs_json").apply()
+    }
+
+    private fun loadActivityLogs(): List<String> = runCatching {
+        val s = prefs.getString("activity_logs_json", null) ?: return@runCatching emptyList()
+        val arr = JSONArray(s)
+        (0 until arr.length()).map { arr.getString(it) }
+    }.getOrDefault(emptyList())
 
     private fun loadCustomProfiles(): List<IrProfile> = runCatching {
         val arr = JSONArray(prefs.getString("custom_profiles", "[]") ?: "[]")
@@ -336,7 +419,7 @@ class Repository(private val context: Context) {
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
             SavedDevice(o.getString("host"), o.optInt("port", 5555), o.optString("alias"), o.optLong("last", 0L))
-        }
+        }.filterNot { LocalNetworkUtils.isSelfIp(context, it.host) }
     }.getOrDefault(emptyList())
 
     private fun profileToJson(p: IrProfile) = JSONObject().apply {

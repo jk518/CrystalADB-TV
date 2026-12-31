@@ -201,6 +201,10 @@ fun OneClickScreen(
             snifferStatus = "请先填写正确的电视局域网 IP（例如 192.168.1.20）再开始嗅探"
             return
         }
+        if (com.crystaladb.tv.data.LocalNetworkUtils.isSelfIp(context, host)) {
+            snifferStatus = "填写的 $host 是本手机自身的 IP，不是电视，已停止嗅探。请扫描或填写电视真实 IP。"
+            return
+        }
         snifferJob?.cancel()
         snifferActive = true
         snifferJob = scope.launch {
@@ -388,7 +392,7 @@ fun OneClickScreen(
         var q by remember { mutableStateOf("") }
         val filtered = remember(q, brands) {
             val s = q.trim()
-            if (s.isEmpty()) brands else brands.filter { it.name.contains(s, true) || it.id.contains(s, true) || it.subtitle.contains(s, true) }
+            if (s.isEmpty()) brands else brands.filter { it.name.contains(s, true) || it.id.contains(s, true) || it.subtitle.contains(s, true) || it.tags.any { tag -> tag.contains(s, true) } }
         }
         AlertDialog(
             onDismissRequest = { showBrandPicker = false },
@@ -437,20 +441,43 @@ fun OneClickScreen(
     }
 
     if (showProfilePicker) {
+        var profileQuery by remember { mutableStateOf("") }
+        val filteredProfiles = remember(profiles, profileQuery) {
+            val q = profileQuery.trim()
+            if (q.isEmpty()) profiles else profiles.filter {
+                it.label.contains(q, true) || it.id.contains(q, true) || it.source.contains(q, true)
+            }
+        }
         AlertDialog(
             onDismissRequest = { showProfilePicker = false },
             title = { Text("切换 ${currentBrand.name} 红外码组") },
             text = {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(profiles, key = { it.id }) { p ->
-                        GlassCard(onClick = {
-                            selProfileId = p.id
-                            repo.selectProfile(selectedBrandId, p.id)
-                            showProfilePicker = false
-                        }) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text((if (p.id == selectedProfile?.id) "✓ " else "") + p.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = g.ink)
-                                Text("${p.buttons.size} 键 · ${p.protocols.joinToString("/")} · ${p.source}", fontSize = 11.sp, color = g.secondary)
+                Column(Modifier.fillMaxWidth()) {
+                    if (profiles.size > 12) {
+                        OutlinedTextField(
+                            value = profileQuery, onValueChange = { profileQuery = it },
+                            placeholder = { Text("搜索码组（如 2057 / 1987 / 地址），共 ${profiles.size} 组", fontSize = 12.sp) },
+                            singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = g.accent, unfocusedBorderColor = g.accent.copy(alpha = 0.32f))
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(filteredProfiles, key = { it.id }) { p ->
+                            GlassCard(modifier = Modifier.fillMaxWidth(), onClick = {
+                                selProfileId = p.id
+                                repo.selectProfile(selectedBrandId, p.id)
+                                showProfilePicker = false
+                            }) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text((if (p.id == selectedProfile?.id) "✓ " else "") + p.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = g.ink)
+                                    Text("${p.buttons.size} 键 · ${p.protocols.joinToString("/")} · ${p.source}", fontSize = 11.sp, color = g.secondary)
+                                }
+                            }
+                        }
+                        if (filteredProfiles.isEmpty()) {
+                            item(key = "no_match_profile") {
+                                Text("没有匹配「$profileQuery」的码组，换个关键词试试。", color = g.secondary, fontSize = 12.sp)
                             }
                         }
                     }
@@ -594,10 +621,15 @@ fun OneClickScreen(
                 if (routes.isEmpty()) {
                     Text("本品牌暂无非工厂菜单路线，可在下方用遥控手动开启，或直接看 ③ 自动连接保活。", color = g.secondary, fontSize = 12.sp)
                 } else {
-                    Text("选择开启方案（已排除工厂菜单盲发路线）：", color = g.secondary, fontSize = 11.sp)
+                    Text("选择开启方案（到手动步骤会暂停并提示你操作机身按键，确认后再继续）：", color = g.secondary, fontSize = 11.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                         items(routes, key = { it.id }) { r ->
-                            GlassPill(r.title.substringBefore("（").take(12), selected = r.id == selectedRoute?.id, onClick = { selRouteId = r.id })
+                            val shortR = when (r.id) {
+                                "haier_factory" -> "阿里YunOS·左左上右"
+                                "haier_native" -> "原生安卓·版本号"
+                                else -> r.title.substringBefore("（").take(14)
+                            }
+                            GlassPill(shortR, selected = r.id == selectedRoute?.id, onClick = { selRouteId = r.id })
                         }
                     }
                 }

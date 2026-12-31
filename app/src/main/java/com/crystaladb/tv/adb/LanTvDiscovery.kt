@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
+import com.crystaladb.tv.data.LocalNetworkUtils
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
@@ -119,40 +120,13 @@ object LanTvParsers {
 
 class LanTvDiscovery(private val context: Context) {
 
-    /** Returns (localIpv4, subnet24Prefix) e.g. ("192.168.1.23", "192.168.1"). */
-    fun localSubnet(): Pair<String, String>? {
-        // Prefer Android ConnectivityManager active network link addresses on Wi-Fi / Ethernet.
-        try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val active = cm?.activeNetwork
-            val lp: LinkProperties? = active?.let { cm.getLinkProperties(it) }
-            val linkAddr = lp?.linkAddresses?.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress }?.address as? Inet4Address
-            if (linkAddr != null) {
-                val ip = linkAddr.hostAddress.orEmpty()
-                if (ip.isNotBlank() && !ip.startsWith("169.254.")) return Pair(ip, ip.substringBeforeLast('.'))
-            }
-        } catch (_: Throwable) { }
+    /**
+     * Returns (localIpv4, subnet24Prefix) ONLY for Wi-Fi / Ethernet interfaces.
+     * Never falls back to activeNetwork on cellular (rmnet_data) or VPN (tun) — that was scanning 10.x.x.x mobile subnets.
+     */
+    fun localSubnet(): Pair<String, String>? = LocalNetworkUtils.wifiOrEthernetSubnet24(context)
 
-        val candidates = mutableListOf<Pair<Boolean, String>>()
-        try {
-            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            for (ni in ifaces.toList()) {
-                if (!ni.isUp || ni.isLoopback || ni.name.startsWith("tun") || ni.name.startsWith("ppp")) continue
-                for (addr in ni.inetAddresses.toList()) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        val ip = addr.hostAddress.orEmpty()
-                        if (ip.isBlank() || ip.startsWith("169.254.") || ip.startsWith("10.0.2.")) continue
-                        val preferWlan = ni.name.startsWith("wlan")
-                        candidates.add(Pair(preferWlan, ip))
-                    }
-                }
-            }
-        } catch (_: Throwable) { }
-        val best = candidates.firstOrNull { it.first } ?: candidates.firstOrNull()
-        return best?.let { Pair(it.second, it.second.substringBeforeLast('.')) }
-    }
-
-    suspend fun isPortOpen(host: String, port: Int, timeoutMs: Int = 450): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isPortOpen(host: String, port: Int, timeoutMs: Int = 850): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             Socket().use { s ->
                 s.connect(InetSocketAddress(host, port), timeoutMs)
@@ -166,12 +140,14 @@ class LanTvDiscovery(private val context: Context) {
         (1..254).map { last ->
             async(Dispatchers.IO) {
                 val ip = "$subnet24.$last"
-                sem.withPermit { if (isPortOpen(ip, port, 380)) ip else null }
+                // Exclude phone's own IPs so adbd on this phone never appears as a "TV"
+                if (LocalNetworkUtils.isSelfIp(context, ip)) null
+                else sem.withPermit { if (isPortOpen(ip, port, 850)) ip else null }
             }
         }.awaitAll().filterNotNull().toSet()
     }
 
-    private fun sendSsdpMsearch(st: String, timeoutMs: Int = 1800): List<Map<String, String>> {
+    private fun sendSsdpMsearch(st: String, timeoutMs: Int = 1800, wifiIp: String? = null): List<Map<String, String>> {
         val out = mutableListOf<Map<String, String>>()
         val msg = (
             "M-SEARCH * HTTP/1.1\r\n" +
@@ -179,10 +155,21 @@ class LanTvDiscovery(private val context: Context) {
                 "MAN: \"ssdp:discover\"\r\n" +
                 "MX: 1\r\n" +
                 "ST: $st\r\n" +
-                "USER-AGENT: Android CrystalADB/1.3 UPnP/1.1\r\n\r\n"
+                "USER-AGENT: Android CrystalADB/1.6 UPnP/1.1\r\n\r\n"
             ).toByteArray(Charsets.US_ASCII)
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        var lock: android.net.wifi.WifiManager.MulticastLock? = null
         try {
-            DatagramSocket().use { socket ->
+            lock = wm?.createMulticastLock("crystal_ssdp_msearch")?.apply {
+                setReferenceCounted(false)
+                runCatching { acquire() }
+            }
+        } catch (_: Throwable) { }
+        try {
+            // Bind local socket to Wi-Fi IP so M-SEARCH is sent over Wi-Fi NIC, not mobile data or VPN
+            val bindAddr = wifiIp?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+            val localBind = if (bindAddr != null) InetSocketAddress(bindAddr, 0) else InetSocketAddress(0)
+            DatagramSocket(localBind).use { socket ->
                 socket.soTimeout = 250
                 socket.broadcast = true
                 val target = InetAddress.getByName("239.255.255.250")
@@ -203,7 +190,9 @@ class LanTvDiscovery(private val context: Context) {
                     } catch (_: Throwable) { }
                 }
             }
-        } catch (_: Throwable) { }
+        } catch (_: Throwable) { } finally {
+            runCatching { lock?.let { if (it.isHeld) it.release() } }
+        }
         return out
     }
 
@@ -253,7 +242,7 @@ class LanTvDiscovery(private val context: Context) {
         val locations = mutableSetOf<String>()
         val directHeaders = mutableListOf<Map<String, String>>()
         for (st in listOf("urn:dial-multiscreen-org:service:dial:1", "upnp:rootdevice", "ssdp:all")) {
-            val found = withContext(Dispatchers.IO) { runCatching { sendSsdpMsearch(st, 1300) }.getOrDefault(emptyList()) }
+            val found = withContext(Dispatchers.IO) { runCatching { sendSsdpMsearch(st, 1300, subnetInfo?.first) }.getOrDefault(emptyList()) }
             directHeaders.addAll(found)
             found.forEach { h -> h["location"]?.let { if (it.startsWith("http")) locations.add(it) } }
         }
@@ -301,6 +290,11 @@ class LanTvDiscovery(private val context: Context) {
             compareByDescending<LanTvCandidate> { it.adbPortOpen }
                 .thenByDescending { it.guess.brandId != null }
         )
-        Pair(list, "本机局域网 $subnetText.x · 发现 ${list.size} 台候选电视/设备（其中 ${openIps.size} 台 ADB 端口已开放）")
+        val summary = if (subnetInfo == null) {
+            "未检测到手机已连接的 Wi-Fi / 有线网络（或当前默认网络是移动数据/VPN）。已拒绝扫描错误的网段，请确认手机与电视连接同一 Wi-Fi 后重试，或手动填写电视 IP。"
+        } else {
+            "已按 Wi-Fi/有线网段 $subnetText.x 扫描（已排除本机自身 IP）· 发现 ${list.size} 台候选设备（其中 ${openIps.size} 台局域网设备 ADB 端口开放）。若列表为空且电视已开机联网，说明电视端 5555 端口尚未真正打开。"
+        }
+        Pair(list, summary)
     }
 }

@@ -93,7 +93,8 @@ object IrKeys {
         "POWER" to "电源（危险）",
         "DIGIT_0" to "数字 0", "DIGIT_1" to "数字 1", "DIGIT_2" to "数字 2", "DIGIT_3" to "数字 3",
         "DIGIT_4" to "数字 4", "DIGIT_5" to "数字 5", "DIGIT_6" to "数字 6", "DIGIT_7" to "数字 7",
-        "DIGIT_8" to "数字 8", "DIGIT_9" to "数字 9"
+        "DIGIT_8" to "数字 8", "DIGIT_9" to "数字 9",
+        "VOICE" to "语音", "DISPLAY" to "屏显", "INFO" to "信息", "HDMI" to "HDMI", "GUIDE" to "指南"
     )
 
     // Auto sequences may never emit these without an explicit standalone user action.
@@ -116,8 +117,13 @@ object IrKeys {
         putMany("OK", "ok", "enter", "select", "center", "ok/enter", "ok_1", "ok_enter")
         putMany("BACK", "back", "return", "back_return", "back_1")
         putMany("EXIT", "exit", "exit_1")
-        putMany("HOME", "home", "house", "home_1")
+        putMany("HOME", "home", "house", "home_1", "homepage")
         putMany("MENU", "menu", "more", "menu_1")
+        putMany("VOICE", "voice", "mic", "microphone")
+        putMany("DISPLAY", "display", "screen display", "info display")
+        putMany("INFO", "info", "information")
+        putMany("HDMI", "hdmi", "hdmi 1", "hdmi1")
+        putMany("GUIDE", "guide", "epg", "program guide")
         putMany("SETTINGS", "settings", "setting", "setup")
         putMany("POWER", "power", "power_toggle", "standby", "power_off", "toggle_power")
         putMany("MUTE", "mute")
