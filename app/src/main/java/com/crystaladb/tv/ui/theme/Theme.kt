@@ -124,7 +124,7 @@ fun GlassCard(
     val g = LocalGlassColors.current
     val shape = RoundedCornerShape(radius)
     val m = modifier
-        .then(if (g.dark) Modifier else Modifier.shadow(4.dp, shape))
+        .then(if (g.dark) Modifier else Modifier.shadow(6.dp, shape, ambientColor = Color(0x14203048), spotColor = Color(0x2E203048)))
         .clip(shape)
         .background(g.cardStrong, shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -146,6 +146,7 @@ fun GlassPill(
     val pillShape = RoundedCornerShape(50)
     val fg = if (selected) Color.White else (if (accentColor != null) ac else g.ink)
     val boxModifier = modifier
+        .then(if (selected) Modifier.shadow(6.dp, pillShape, ambientColor = ac.copy(alpha = 0.18f), spotColor = ac.copy(alpha = 0.38f)) else Modifier)
         .clip(pillShape)
         .then(
             if (selected) Modifier.background(Brush.horizontalGradient(listOf(ac, g.accent2)), pillShape)
@@ -179,8 +180,10 @@ fun GradientButton(
     val brush = if (!enabled) Brush.linearGradient(listOf(Color.Gray.copy(alpha = 0.35f), Color.Gray.copy(alpha = 0.3f)))
     else if (danger) Brush.horizontalGradient(listOf(Color(0xFFFF6B6B), Color(0xFFE5484D)))
     else Brush.horizontalGradient(listOf(g.accent, g.accent2))
+    val shadowColor = if (danger) Color(0xFFE5484D) else g.accent
+    val shadowMod = if (enabled) Modifier.shadow(9.dp, shape, ambientColor = shadowColor.copy(alpha = 0.16f), spotColor = shadowColor.copy(alpha = 0.34f)) else Modifier
     Box(
-        modifier = modifier.clip(shape).background(brush).clickable(enabled = enabled, onClick = onClick)
+        modifier = modifier.then(shadowMod).clip(shape).background(brush).clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) { Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }

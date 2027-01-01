@@ -194,6 +194,12 @@ fun AppStoreScreen(
             if (!install) {
                 itemResult[target.id] = "✅ 已下载到本机缓存：${file.name}（${StoreLogic.formatSize(file.length())}）"
             } else {
+                val meta = manager.readApkMeta(file)
+                if (meta == null) throw IllegalStateException("APK 元信息解析失败，文件可能损坏或非有效安装包")
+                if (target.packageName.isNotBlank() && meta.packageName.isNotBlank() && meta.packageName != target.packageName) {
+                    throw IllegalStateException("包名校验失败：目录预期 ${target.packageName}，实际为 ${meta.packageName}，已停止安装")
+                }
+                if (!meta.signed) throw IllegalStateException("APK 未签名，已拒绝安装")
                 itemProgressText[target.id] = "正在通过 ADB 推送到电视安装…"
                 val msg = installToTv(file, target.name, target.packageName, manager.autoLaunch, target.launcherActivity)
                 itemResult[target.id] = msg
@@ -342,11 +348,17 @@ fun AppStoreScreen(
                                         itemProgress[cur.id] = pct
                                         itemProgressText[cur.id] = msg
                                     }
-                                    itemResult[cur.id] = if (install) {
-                                        installToTv(file, cur.name, pkg, manager.autoLaunch)
-                                    } else {
-                                        "✅ 已下载到本机：${file.name}，可到「已下载 APK」标签安装"
+                                itemResult[cur.id] = if (install) {
+                                    val meta = manager.readApkMeta(file)
+                                    if (meta == null) throw IllegalStateException("APK 元信息解析失败，文件可能损坏")
+                                    if (pkg.isNotBlank() && meta.packageName.isNotBlank() && meta.packageName != pkg) {
+                                        throw IllegalStateException("包名校验失败：预期 $pkg，实际为 ${meta.packageName}，已停止安装")
                                     }
+                                    if (!meta.signed) throw IllegalStateException("APK 未签名，已拒绝安装")
+                                    installToTv(file, cur.name, pkg, manager.autoLaunch)
+                                } else {
+                                    "✅ 已下载到本机：${file.name}，可到「已下载 APK」标签安装"
+                                }
                                     itemProgress.remove(cur.id)
                                     urlTaskMessage = itemResult[cur.id].orEmpty()
                                 }

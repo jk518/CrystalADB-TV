@@ -51,8 +51,6 @@ private fun qrBitmap(text: String): Bitmap? = runCatching {
     bmp
 }.getOrNull()
 
-private fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
-
 private fun kindBadge(kind: String): String = when (kind) {
     "m3u" -> "📺 直播源"
     "tvbox" -> "🎬 点播接口"
@@ -254,7 +252,7 @@ fun SubSourcePanel(
                 GlassPill("📺 电视打开上游源", onClick = {
                     if (!adb.state.value.connected) { notify("请先连接电视 ADB（或直接让电视播放器订阅上方 URL）"); return@GlassPill }
                     scope.launch {
-                        val q = shellQuote(item.url)
+                        val q = AdbManager.shellQuote(item.url)
                         val cmd = if (item.kind == "m3u") {
                             "am start -a android.intent.action.VIEW -d $q -t application/x-mpegURL 2>&1 || am start -a android.intent.action.VIEW -d $q 2>&1"
                         } else {
@@ -437,7 +435,7 @@ fun SubSourcePanel(
 private suspend fun pushVideoToTvPlay(adb: AdbManager, playUrl: String): String {
     if (!adb.state.value.connected) return "❌ 请先在「连接」页连上电视 ADB（也可点「本机播」直接在手机播放）"
     val direct = try { playUrl } catch (_: Throwable) { playUrl }
-    val q = shellQuote(direct)
+    val q = AdbManager.shellQuote(direct)
     val mime = if (direct.lowercase(Locale.ROOT).contains(".mp4")) "video/mp4" else "application/x-mpegURL"
     fun isFail(code: Int?, out: String): Boolean =
         code != 0 || "ActivityNotFoundException" in out || "No Activity found" in out || "unable to resolve Intent" in out || "Exception occurred" in out || "Error: Activity not started" in out

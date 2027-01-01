@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.sp
 import com.crystaladb.tv.adb.AdbManager
 import com.crystaladb.tv.data.Repository
 import com.crystaladb.tv.ir.IrTransmitter
+import com.crystaladb.tv.store.StoreLogic
+import com.crystaladb.tv.store.StoreManager
 import com.crystaladb.tv.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +48,9 @@ fun SettingsScreen(
 
     // Use context from LocalContext for clean IO
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val storeManager = remember { StoreManager(ctx) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateMsg by remember { mutableStateOf("") }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching { withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)?.use { it.write(repo.exportUserDataJson().toByteArray(Charsets.UTF_8)) } } }
@@ -114,6 +119,35 @@ fun SettingsScreen(
                 Text("ADB 主机身份", color = g.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Text(adb.hostFingerprint(), fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = g.secondary, modifier = Modifier.padding(vertical = 6.dp))
                 GlassPill("断开并轮换 RSA 密钥", onClick = { confirmRotate = true })
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        GlassCard {
+            Column(Modifier.padding(18.dp)) {
+                Text("关于与更新", color = g.ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("当前版本 v${com.crystaladb.tv.BuildConfig.VERSION_NAME}", color = g.secondary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+                GlassPill(if (checkingUpdate) "正在检查更新…" else "检查新版本", onClick = {
+                    if (checkingUpdate) return@GlassPill
+                    checkingUpdate = true
+                    updateMsg = ""
+                    scope.launch {
+                        storeManager.fetchSelfLatest().fold(
+                            onSuccess = { tag ->
+                                val latest = tag.removePrefix("v").removePrefix("V")
+                                val cur = com.crystaladb.tv.BuildConfig.VERSION_NAME
+                                updateMsg = if (StoreLogic.compareVersions(latest, cur) > 0)
+                                    "发现新版本 $tag（当前 v$cur），可前往 GitHub Releases 下载"
+                                else "当前已是最新版本（$tag）"
+                            },
+                            onFailure = { e -> updateMsg = "检查失败：${e.message}" }
+                        )
+                        checkingUpdate = false
+                    }
+                })
+                if (updateMsg.isNotBlank()) {
+                    Text(updateMsg, color = if (updateMsg.startsWith("发现")) g.warning else g.secondary, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                }
             }
         }
 

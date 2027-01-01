@@ -4,13 +4,24 @@
   <p><b>用红外把电视 ADB 调出来，用 ADB 把电视彻底管好，还能从 GitHub 原仓直拉电视应用。</b><br/>一键驾驶舱 · 2,363 品牌入口 · 2,716 套离线遥控器波形 · 海尔 79 组含实测首选同源组 · 一键安装电视应用与可更新订阅源</p>
 </div>
 
-> 当前正式版：**v1.6.2**（`versionCode 12`） ｜ 包名：`com.crystaladb.tv`
+> 当前正式版：**v1.6.2 安全与稳定性优化版**（`versionCode 12`） ｜ 包名：`com.crystaladb.tv`
 > 支持系统：**Android 6.0 及以上（`minSdk = 23`）**，完整支持 Android 8.0 / 9 / 10 / 11 / 12 / 13 / 14 / 15 / 16。
 > 本应用与「甲壳虫 ADB 助手」无隶属或关联关系，为独立自研工具。
 
 ---
 
-## 一、v1.6.2 核心更新
+## 一、v1.6.2 更新内容
+
+### 0. 安全与稳定性优化（优化版新增，推荐更新）
+- **隐私加固（禁用云备份）**：`AndroidManifest.xml` 中 `allowBackup` 改为 `false`，ADB 密钥、连接记录不再随系统云备份上传到云端。
+- **应用仓库下载与安装全链路校验**：
+  - 新增 `readApkMeta()` 解析 APK 包名、版本与签名状态；安装到电视前强制校验 **APK 包名与目标应用一致且已签名**，不符直接拦截。
+  - APK 下载链接**强制使用 HTTPS**（仅放行家庭局域网明文地址）；未提供 SHA-256 的下载项在首次下载后缓存其哈希，**二次命中缓存时自动校验哈希防篡改**。
+  - 网络请求 `User-Agent` 改为动态读取 `BuildConfig.VERSION_NAME`，不再硬编码版本号。
+- **App 自身更新检查**：新增 `fetchSelfLatest()`，「设置」页新增 **「关于与更新」** 卡片与 **「检查新版本」** 按钮，一键比对 GitHub 最新 Release 标签。
+- **保活服务退出更稳**：`KeepAdbService.onDestroy` 移除阻塞式 `runBlocking`，改为独立 `cleanupScope` 异步断开连接，避免销毁服务时卡住主线程。
+- **代码整洁与视觉质感**：`SubSourcePanel` 去除重复的 `shellQuote` 并复用 `AdbManager.shellQuote`；`GlassCard` / `GlassPill` / `GradientButton` 增加柔和阴影，卡片层次感更好。
+- **签名与覆盖安装**：正式签名证书指纹与旧版完全一致，可直接在旧版上覆盖安装保留全部配置。
 
 ### 1. 海尔电视专用增强（针对实测不匹配的修复）
 - **首选第 1 组升级为实测同源全键组**：与手机原装红外 App「拍照识别」在海尔电视上匹配成功的遥控器模板 `rid=1987` 完全同源（地址 `0x18`，频率 `37730Hz`，`MENU` 修正为 **92 段完整连发波形**，共 **31 个常用按键**）。
@@ -71,19 +82,21 @@
 ---
 
 ## 三、安全与隐私
-- 红外码、ADB 密钥、已保存设备与日志均只保存在本机私有目录。
+- **已禁用系统云备份（`allowBackup=false`）**：红外码、ADB 密钥、已保存设备与日志只保存在本机私有目录，不上传云端。
+- 应用仓库下载强制 HTTPS（局域网除外）、安装前强制校验包名与签名、缓存哈希防篡改。
 - 自动红外流程**永远不发送电源键**，不执行恢复出厂与屏幕参数修改。
 - 开启 ADB 后请只在可信家庭局域网使用，用完可在电视端关闭网络 ADB。
 
 ## 四、构建与测试
 - `minSdk = 23`（Android 6.0），`targetSdk = 35`；JDK 17 + Gradle 8.x + Android SDK 35。
 - 仓库不含签名私钥（`keystore.properties` 与 `.keystore` 已忽略，不会上传）；个人构建 Release 请自行在本地配置签名。
-- 内置单元测试 **59 项**全部通过（含码库二进制全量往返、波形合法性、海尔首选与 `rid=1987` 同源 92 段 `MENU`、LRU 淘汰一致性、内存保护等）；另通过 MuMu 多轮 UI 实测、升级迁移双场景实测与 `PJF110` 真机覆盖安装迁移实测。
+- 内置单元测试 **59 项**全部通过，`lintRelease` 静态检查 **0 error**；优化版已经过完整编译、单测与 Lint 复测。
 
 ## 五、APK 校验值
-- 文件名：`CrystalADB-TV-v1.6.2.apk`（Release 同时附带 `.sha256` 文件）
-- 大小：`60492867` 字节
-- SHA-256：`5CCA0FB4A54ECC68E8A5CF7443A45FB2DB8D7C2A1721BE5B5C6132262AFFA0CA`
+- Release 文件名：`CrystalADB-TV-v1.6.2.apk`（与优化版原文件 `电视ADB开启助手-v1.6.2-优化版.apk` 字节完全相同，另附 `.sha256` 校验文件）
+- 大小：`60492876` 字节
+- SHA-256：`80CAE6EFCF8F25597ECC54F997AF95444BC55438B951FE85CFBFD79BD1753F87`
+- 正式签名证书 SHA-256：`ECDA3D172D85CB5DAE1F844646A31600FE3FF16EE7C2B844F7CB243E9E1CCF3E`（与官方旧版一致）
 
 ## 六、开源致谢
 - Kadb（Apache 2.0）、Flipper-IRDB（CC0）、康佳官方公开码表、Aerial / Quiet TV 公开开启文档、Genymobile scrcpy（Apache-2.0）、ZXing、Google ML Kit。

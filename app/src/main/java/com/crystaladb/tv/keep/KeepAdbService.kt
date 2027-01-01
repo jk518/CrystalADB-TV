@@ -36,6 +36,8 @@ import java.net.Socket
  */
 class KeepAdbService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 独立于主 scope：onDestroy 时主 scope 会被 cancel，清理工作用此 scope 异步完成，避免 runBlocking 阻塞主线程。
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
     private val channelId = "crystal_keep_adb"
     private val targetManagers = mutableMapOf<String, AdbManager>()
@@ -190,9 +192,13 @@ class KeepAdbService : Service() {
     override fun onDestroy() {
         isRunning.value = false
         loopJob?.cancel()
-        synchronized(targetManagers) {
-            targetManagers.values.forEach { m -> runCatching { kotlinx.coroutines.runBlocking { m.disconnect() } } }
+        val toClose = synchronized(targetManagers) {
+            val list = targetManagers.values.toList()
             targetManagers.clear()
+            list
+        }
+        toClose.forEach { m ->
+            cleanupScope.launch { runCatching { m.disconnect() } }
         }
         scope.cancel()
         super.onDestroy()

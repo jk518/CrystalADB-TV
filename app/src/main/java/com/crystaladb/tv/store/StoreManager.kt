@@ -1,7 +1,12 @@
 package com.crystaladb.tv.store
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import com.crystaladb.tv.BuildConfig
 import com.crystaladb.tv.adb.AdbManager
+import com.crystaladb.tv.data.LocalNetworkUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -18,6 +23,25 @@ import java.security.MessageDigest
 class StoreManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("crystal_store_prefs", Context.MODE_PRIVATE)
     private val ioMutex = Mutex()
+
+    /** 已下载 APK 文件名 -> SHA-256，目录未提供哈希时用于二次命中缓存防篡改。 */
+    private val shaMap: MutableMap<String, String> by lazy { loadShaMap() }
+
+    private fun loadShaMap(): MutableMap<String, String> {
+        val raw = prefs.getString("downloaded_sha_map_json", null) ?: return mutableMapOf()
+        return runCatching {
+            val o = JSONObject(raw)
+            val m = mutableMapOf<String, String>()
+            o.keys().forEach { k -> m[k] = o.optString(k, "") }
+            m
+        }.getOrDefault(mutableMapOf())
+    }
+
+    private fun saveShaMap() {
+        val o = JSONObject()
+        shaMap.forEach { (k, v) -> o.put(k, v) }
+        prefs.edit().putString("downloaded_sha_map_json", o.toString()).apply()
+    }
 
     private val defaultCatalogText: String? by lazy {
         runCatching {
@@ -125,7 +149,7 @@ class StoreManager(private val context: Context) {
         conn.instanceFollowRedirects = true
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs + 12_000
-        conn.setRequestProperty("User-Agent", "CrystalADB-TV/1.5.0 (Android; GitHub-Release-Client)")
+        conn.setRequestProperty("User-Agent", "CrystalADB-TV/${BuildConfig.VERSION_NAME} (Android; GitHub-Release-Client)")
         conn.setRequestProperty("Accept", "application/json, application/octet-stream, */*")
         return conn
     }
@@ -338,9 +362,20 @@ class StoreManager(private val context: Context) {
             val dir = File(context.filesDir, "store_apks").apply { mkdirs() }
             val safeName = targetFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.endsWith(".apk")) it else "$it.apk" }
             val dest = File(dir, safeName)
+            // APK 下载强制 HTTPS 或局域网明文，避免公网 http 明文被中间人篡改。
+            val proto = runCatching { URL(url).protocol.lowercase() }.getOrDefault("")
+            if (proto == "http") {
+                val host = runCatching { URL(url).host.lowercase() }.getOrDefault("")
+                val private = host == "localhost" || host.endsWith(".local") ||
+                    (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")) && LocalNetworkUtils.isSiteLocalIpv4(host))
+                if (!private) {
+                    throw IllegalStateException("APK 下载仅允许 HTTPS 或局域网地址，检测到明文公网链接已拦截，请改用 https:// 链接")
+                }
+            }
+            val expectedHash = if (expectedSha256.isBlank()) shaMap[safeName].orEmpty() else expectedSha256
             if (dest.exists() && expectedSize > 0 && dest.length() == expectedSize) {
                 val sha = sha256Of(dest)
-                if (expectedSha256.isBlank() || sha.equals(expectedSha256, true)) {
+                if (expectedHash.isBlank() || sha.equals(expectedHash, true)) {
                     onProgress(1f, "已命中本机缓存（${StoreLogic.formatSize(dest.length())}），无需重复下载")
                     return@withLock dest
                 }
@@ -368,6 +403,12 @@ class StoreManager(private val context: Context) {
                     if (!part.renameTo(dest)) {
                         part.copyTo(dest, overwrite = true)
                         part.delete()
+                    }
+                    if (expectedSha256.isBlank()) {
+                        runCatching {
+                            shaMap[safeName] = sha256Of(dest)
+                            saveShaMap()
+                        }
                     }
                     onProgress(1f, "下载完成（${StoreLogic.formatSize(dest.length())}）")
                     return@withLock dest
@@ -519,4 +560,43 @@ class StoreManager(private val context: Context) {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
+
+    /** 读取本地 APK 的包名、版本名与是否已签名，供安装前校验。 */
+    @SuppressLint("NewApi")
+    fun readApkMeta(file: File): ApkMeta? {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val info = runCatching { pm.getPackageArchiveInfo(file.absolutePath, flags) }.getOrNull() ?: return null
+        val signed = runCatching {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val si = info.signingInfo
+                si != null && si.signingCertificateHistory.isNotEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                val sigs = info.signatures
+                sigs != null && sigs.isNotEmpty()
+            }
+        }.getOrDefault(false)
+        return ApkMeta(info.packageName.orEmpty(), info.versionName.orEmpty(), signed)
+    }
+
+    /** 查询 App 自身在 GitHub 上的最新版本 tag（走 releases/latest 跳转，不消耗 API 配额）。 */
+    suspend fun fetchSelfLatest(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (_, finalUrl) = httpText("https://github.com/jk518/CrystalADB-TV/releases/latest")
+            val idx = finalUrl.indexOf("/releases/tag/")
+            if (idx >= 0) {
+                java.net.URLDecoder.decode(finalUrl.substring(idx + 13).substringBefore('?').substringBefore('#').trim('/'), "UTF-8")
+            } else {
+                throw IllegalStateException("未解析到最新版本号")
+            }
+        }
+    }
 }
+
+data class ApkMeta(val packageName: String, val versionName: String, val signed: Boolean)
